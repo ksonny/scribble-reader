@@ -2,7 +2,6 @@
 use std::array;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
-use std::fmt::Display;
 use std::fmt::Write;
 use std::io;
 use std::sync::Arc;
@@ -43,8 +42,6 @@ use crate::renderer::Painter;
 use crate::ui::MainMenuBar;
 use crate::ui::MenuItem;
 use crate::ui::OnAction;
-use crate::ui::ToolBar;
-use crate::ui::ToolItem;
 use crate::ui::UiIcon;
 use crate::ui::theme;
 use crate::views::EventResult;
@@ -64,45 +61,41 @@ struct BookCard {
 	added_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum SortBy {
 	#[default]
 	Modified,
 	Added,
 	Opened,
+	Title,
 }
 
-impl Display for SortBy {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl SortBy {
+	fn as_str(&self) -> &str {
 		match self {
-			SortBy::Modified => write!(f, "Modified order"),
-			SortBy::Added => write!(f, "Added order"),
-			SortBy::Opened => write!(f, "Opened order"),
+			SortBy::Modified => "Modified order",
+			SortBy::Added => "Added order",
+			SortBy::Opened => "Opened order",
+			SortBy::Title => "Title order",
 		}
 	}
 }
 
-#[derive(Debug, PartialEq, PartialOrd, Eq, Ord)]
-struct SortKey {
+#[derive(Debug)]
+struct Sortable {
 	modified_at: i64,
 	added_at: i64,
 	opened_at: Option<i64>,
+	title: Option<Arc<String>>,
 }
 
-impl SortKey {
+impl Sortable {
 	fn new(book: &Book) -> Self {
 		Self {
 			modified_at: book.modified_at.timestamp(),
 			added_at: book.added_at.timestamp(),
 			opened_at: book.opened_at.as_ref().map(DateTime::timestamp),
-		}
-	}
-
-	fn select(&self, sort_by: SortBy) -> i64 {
-		match sort_by {
-			SortBy::Modified => self.modified_at,
-			SortBy::Added => self.added_at,
-			SortBy::Opened => self.opened_at.unwrap_or(0),
+			title: book.title.clone(),
 		}
 	}
 }
@@ -271,15 +264,9 @@ impl ThumbnailAtlas {
 	}
 }
 
-impl Shelves {
-	// * allocate big texture (figure out thumbnail size and how many could be fit)
-	// * struct for keepng track of which thumbnail is where
-	// * batch upload thumbnail to texture
-}
-
 struct Shelves {
 	books: BTreeMap<BookId, Book>,
-	sorted: Vec<(BookId, SortKey)>,
+	sorted: Vec<(BookId, Sortable)>,
 	sort_by: SortBy,
 	thumbnails: ThumbnailAtlas,
 }
@@ -292,7 +279,10 @@ impl Shelves {
 	) -> Self {
 		log::info!("Open library with {} books", books.len());
 		let thumbnails = ThumbnailAtlas::new(pixelator);
-		let sorted = books.iter().map(|(id, b)| (*id, SortKey::new(b))).collect();
+		let sorted = books
+			.iter()
+			.map(|(id, b)| (*id, Sortable::new(b)))
+			.collect();
 		let mut shelves = Self {
 			books,
 			sort_by,
@@ -307,7 +297,7 @@ impl Shelves {
 		self.thumbnails.remove(&book.id);
 		self.books.insert(book.id, book);
 		self.sorted
-			.splice(.., self.books.iter().map(|(id, b)| (*id, SortKey::new(b))));
+			.splice(.., self.books.iter().map(|(id, b)| (*id, Sortable::new(b))));
 		self.sort_books();
 	}
 
@@ -315,13 +305,17 @@ impl Shelves {
 		self.thumbnails.remove(&book_id);
 		self.books.remove(&book_id);
 		self.sorted
-			.splice(.., self.books.iter().map(|(id, b)| (*id, SortKey::new(b))));
+			.splice(.., self.books.iter().map(|(id, b)| (*id, Sortable::new(b))));
 		self.sort_books();
 	}
 
 	fn sort_books(&mut self) {
-		self.sorted
-			.sort_by_key(|(_, k)| Reverse(k.select(self.sort_by)));
+		match self.sort_by {
+			SortBy::Modified => self.sorted.sort_by_key(|(_, k)| Reverse(k.modified_at)),
+			SortBy::Added => self.sorted.sort_by_key(|(_, k)| Reverse(k.added_at)),
+			SortBy::Opened => self.sorted.sort_by_key(|(_, k)| Reverse(k.opened_at)),
+			SortBy::Title => self.sorted.sort_by_key(|(_, k)| k.title.clone()),
+		}
 	}
 
 	fn book(&self, id: BookId) -> Option<&Book> {
@@ -418,11 +412,16 @@ impl LibraryView {
 	}
 
 	fn sort_by_next(&mut self) {
-		self.shelves.sort_by = match self.shelves.sort_by {
+		self.sort_by(match self.shelves.sort_by {
 			SortBy::Opened => SortBy::Modified,
 			SortBy::Modified => SortBy::Added,
-			SortBy::Added => SortBy::Opened,
-		};
+			SortBy::Added => SortBy::Title,
+			SortBy::Title => SortBy::Opened,
+		});
+	}
+
+	fn sort_by(&mut self, sort_by: SortBy) {
+		self.shelves.sort_by = sort_by;
 		self.shelves.sort_books();
 		self.cards = read_cards(
 			&mut self.shelves,
@@ -500,14 +499,8 @@ fn load_thumbnail(
 enum MenuAction {
 	Exit,
 	Scan,
+	#[cfg(debug_assertions)]
 	OpenExperiment,
-}
-
-#[derive(Clone, Copy)]
-enum ToolAction {
-	Prev,
-	Next,
-	Sort,
 }
 
 impl OnAction<MenuAction> for LibraryView {
@@ -519,19 +512,10 @@ impl OnAction<MenuAction> for LibraryView {
 			MenuAction::Scan => {
 				self.scribe.scan();
 			}
+			#[cfg(debug_assertions)]
 			MenuAction::OpenExperiment => {
 				self.bell.send_event(AppEvent::OpenExperiments);
 			}
-		}
-	}
-}
-
-impl OnAction<ToolAction> for LibraryView {
-	fn on_action(&mut self, action: ToolAction) {
-		match action {
-			ToolAction::Prev => self.prev_page(),
-			ToolAction::Next => self.next_page(),
-			ToolAction::Sort => self.sort_by_next(),
 		}
 	}
 }
@@ -551,8 +535,9 @@ impl ViewHandle for LibraryView {
 					active: false,
 					action: MenuAction::Scan,
 				},
+				#[cfg(debug_assertions)]
 				MenuItem {
-					icon: Icon::RefreshCw,
+					icon: Icon::FlaskConical,
 					description: "Experiment",
 					active: false,
 					action: MenuAction::OpenExperiment,
@@ -564,32 +549,6 @@ impl ViewHandle for LibraryView {
 					action: MenuAction::Exit,
 				},
 			];
-			let tool_items = &[
-				None,
-				Some(ToolItem {
-					icon: Icon::ArrowLeft,
-					description: "Previous",
-					active: false,
-					action: ToolAction::Prev,
-				}),
-				None,
-				None,
-				Some(ToolItem {
-					icon: Icon::ArrowDownNarrowWide,
-					description: "Sort",
-					active: false,
-					action: ToolAction::Sort,
-				}),
-				None,
-				None,
-				Some(ToolItem {
-					icon: Icon::ArrowRight,
-					description: "Next",
-					active: false,
-					action: ToolAction::Next,
-				}),
-				None,
-			];
 
 			let mut statusline = self.statusline.take().unwrap_or_default();
 			statusline.clear();
@@ -597,7 +556,13 @@ impl ViewHandle for LibraryView {
 			let books = self.shelves.books.len();
 			let (full_pages, part_page) = (books / LIBRARY_LIST_SIZE, books % LIBRARY_LIST_SIZE);
 			let pages = full_pages + part_page.min(1);
-			let _ = write!(statusline, "{} {} / {}", self.shelves.sort_by, page, pages);
+			let _ = write!(
+				statusline,
+				"{} {} / {}",
+				self.shelves.sort_by.as_str(),
+				page,
+				pages
+			);
 
 			let working = self.scribe.working();
 			let top_panel = Panel::top("top").show(ui, |ui| {
@@ -606,11 +571,32 @@ impl ViewHandle for LibraryView {
 					.with_status(Some(&statusline))
 					.ui(ui)
 			});
-			let is_open = top_panel.inner.context_menu_opened();
-
 			self.statusline = Some(statusline);
 
-			Panel::bottom("bottom").show(ui, |ui| ToolBar::new(self, tool_items, is_open).ui(ui));
+			let is_top_open = top_panel.inner.context_menu_opened();
+
+			let tools_response = Panel::bottom("bottom")
+				.show(ui, |ui| {
+					if is_top_open {
+						ui.disable();
+					}
+					ui.vertical(|ui| {
+						ui.add_space(5.0);
+						let response = ui.horizontal(|ui| {
+							let width = ui.available_width() - 80.;
+							ui.centered_and_justified(|ui| {
+								ui.set_width(width);
+								tools(self, ui)
+							})
+							.inner
+						});
+						ui.add_space(3.0);
+						response.inner
+					})
+					.inner
+				})
+				.inner;
+			let is_open = is_top_open || tools_response.sort_menu_open;
 
 			CentralPanel::default().show(ui, |ui| {
 				if is_open {
@@ -710,6 +696,110 @@ impl ViewHandle for LibraryView {
 	}
 }
 
+struct ToolResponse {
+	sort_menu_open: bool,
+}
+
+fn tools(view: &mut LibraryView, ui: &mut egui::Ui) -> ToolResponse {
+	let sort_menu = ui.columns(6, |columns| {
+		columns[0].with_layout(
+			egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+			|ui| {
+				if ui
+					.add(
+						egui::Button::new(UiIcon::new(Icon::ArrowLeft).xlarge().build())
+							.frame(true),
+					)
+					.clicked()
+				{
+					view.prev_page()
+				}
+			},
+		);
+		let sort_menu = columns[2]
+			.centered_and_justified(|ui| {
+				ui.menu_button(
+					UiIcon::new(Icon::ArrowDownNarrowWide).xlarge().build(),
+					|ui| {
+						for sort_by in [
+							SortBy::Modified,
+							SortBy::Added,
+							SortBy::Opened,
+							SortBy::Title,
+						] {
+							let icon = match sort_by {
+								SortBy::Modified => Icon::Save,
+								SortBy::Added => Icon::FilePlus,
+								SortBy::Opened => Icon::Eye,
+								SortBy::Title => Icon::ArrowUpNarrowWide,
+							};
+							let color = if view.shelves.sort_by == sort_by {
+								Color32::GRAY
+							} else {
+								Color32::BLACK
+							};
+							if ui
+								.button(
+									UiIcon::new(icon)
+										.large()
+										.text(sort_by.as_str())
+										.color(color)
+										.build(),
+								)
+								.clicked()
+							{
+								view.sort_by(sort_by);
+							}
+						}
+					},
+				)
+			})
+			.inner;
+		columns[3].with_layout(
+			egui::Layout::centered_and_justified(egui::Direction::RightToLeft),
+			|ui| {
+				if ui
+					.add(
+						egui::Button::new(
+							UiIcon::new(Icon::RefreshCw)
+								.xlarge()
+								.color(if view.scribe.working() {
+									Color32::GRAY
+								} else {
+									Color32::BLACK
+								})
+								.build(),
+						)
+						.frame(true),
+					)
+					.clicked()
+					&& !view.scribe.working()
+				{
+					view.scribe.scan()
+				}
+			},
+		);
+		columns[5].centered_and_justified(|ui| {
+			if ui
+				.add(egui::Button::new(UiIcon::new(Icon::ArrowRight).xlarge().build()).frame(true))
+				.clicked()
+			{
+				view.next_page()
+			}
+		});
+
+		// Double click on button sorts by next
+		if sort_menu.response.clicked() && !sort_menu.response.context_menu_opened() {
+			view.sort_by_next()
+		}
+
+		sort_menu.inner
+	});
+	ToolResponse {
+		sort_menu_open: sort_menu.is_some(),
+	}
+}
+
 impl BookCard {
 	fn new(book: &Book, sort_by: SortBy) -> Self {
 		BookCard {
@@ -798,6 +888,15 @@ impl egui::Widget for BookCardUi<'_> {
 							ui.label(
 								RichText::new(format!(
 									"Added {}",
+									card.added_at.format("%e %b %H:%M")
+								))
+								.size(theme::S_SIZE),
+							);
+						}
+						SortBy::Title => {
+							ui.label(
+								RichText::new(format!(
+									"Title {}",
 									card.added_at.format("%e %b %H:%M")
 								))
 								.size(theme::S_SIZE),

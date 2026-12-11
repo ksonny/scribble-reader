@@ -24,8 +24,7 @@ use crate::renderer::Painter;
 use crate::ui::MainMenuBar;
 use crate::ui::MenuItem;
 use crate::ui::OnAction;
-use crate::ui::ToolBar;
-use crate::ui::ToolItem;
+use crate::ui::UiIcon;
 use crate::views::EventResult;
 use crate::views::GestureResult;
 use crate::views::ViewHandle;
@@ -236,36 +235,24 @@ impl ViewHandle for ExperimentsView {
 						action: MenuAction::Exit,
 					},
 				];
-				let tool_items = &[
-					None,
-					Some(ToolItem {
-						icon: Icon::TestTube,
-						description: "Test A",
-						active: false,
-						action: ToolAction::TestA,
-					}),
-					None,
-					Some(ToolItem {
-						icon: Icon::TestTube,
-						description: "Test B",
-						active: false,
-						action: ToolAction::TestB,
-					}),
-					Some(ToolItem {
-						icon: Icon::TestTube,
-						description: "Test C",
-						active: false,
-						action: ToolAction::TestC,
-					}),
-					None,
-				];
 
 				let top_panel =
 					Panel::top("top").show(ui, |ui| MainMenuBar::new(self, menu_items).ui(ui));
 				let is_open = top_panel.inner.context_menu_opened();
 
-				Panel::bottom("bottom")
-					.show(ui, |ui| ToolBar::new(self, tool_items, is_open).ui(ui));
+				Panel::bottom("bottom").show(ui, |ui| {
+					if is_open {
+						ui.disable();
+					}
+					ui.vertical(|ui| {
+						ui.add_space(5.0);
+						ui.horizontal(|ui| {
+							tools(self, ui);
+						});
+						ui.add_space(3.0);
+					})
+					.response
+				});
 			});
 	}
 
@@ -285,4 +272,33 @@ impl ViewHandle for ExperimentsView {
 	fn rescale(&mut self, scale_factor: f32) {
 		self.viewport.scale_factor = scale_factor;
 	}
+}
+
+fn tools(view: &mut ExperimentsView, ui: &mut egui::Ui) {
+	ui.columns(6, |columns| {
+		columns[1].centered_and_justified(|ui| {
+			if ui
+				.add(egui::Button::new(UiIcon::new(Icon::TestTube).xlarge().build()).frame(true))
+				.clicked()
+			{
+				view.on_action(ToolAction::TestA)
+			}
+		});
+		columns[3].centered_and_justified(|ui| {
+			if ui
+				.add(egui::Button::new(UiIcon::new(Icon::TestTube).xlarge().build()).frame(true))
+				.clicked()
+			{
+				view.on_action(ToolAction::TestB)
+			}
+		});
+		columns[4].centered_and_justified(|ui| {
+			if ui
+				.add(egui::Button::new(UiIcon::new(Icon::TestTube).xlarge().build()).frame(true))
+				.clicked()
+			{
+				view.on_action(ToolAction::TestC)
+			}
+		});
+	});
 }

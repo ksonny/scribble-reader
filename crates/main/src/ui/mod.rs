@@ -242,7 +242,7 @@ impl UiIcon<'_> {
 
 	pub(crate) fn size(self, size: f32) -> Self {
 		Self {
-			icon_font: theme::TYPOGRAPHY.icons_font.clone(),
+			icon_font: FontId::new(size, theme::TYPOGRAPHY.icons_font_family.clone()),
 			text_font: FontId::new(size, FontFamily::Proportional),
 			..self
 		}
@@ -387,68 +387,5 @@ impl<A: Copy, H: OnAction<A>> MainMenuBar<'_, A, H> {
 				.inner
 			})
 			.inner
-	}
-}
-
-pub(crate) struct ToolItem<'a, A> {
-	pub(crate) icon: Icon,
-	#[allow(unused)]
-	pub(crate) description: &'a str,
-	pub(crate) active: bool,
-	pub(crate) action: A,
-}
-
-pub(crate) struct ToolBar<'a, A, H: OnAction<A>> {
-	handler: &'a mut H,
-	items: &'a [Option<ToolItem<'a, A>>],
-	disabled: bool,
-}
-
-impl<'a, A, H: OnAction<A>> ToolBar<'a, A, H> {
-	pub(crate) fn new(
-		handler: &'a mut H,
-		items: &'a [Option<ToolItem<A>>],
-		disabled: bool,
-	) -> Self {
-		Self {
-			handler,
-			items,
-			disabled,
-		}
-	}
-}
-
-impl<A: Copy, H: OnAction<A>> ToolBar<'_, A, H> {
-	pub(crate) fn ui(self, ui: &mut egui::Ui) -> egui::Response {
-		if self.disabled {
-			ui.disable();
-		}
-		ui.vertical(|ui| {
-			ui.add_space(5.0);
-			ui.horizontal(|ui| {
-				ui.columns(self.items.len(), |columns| {
-					for (item, ui) in self.items.iter().zip(columns.iter_mut()) {
-						if let Some(item) = item {
-							ui.with_layout(
-								Layout::centered_and_justified(egui::Direction::LeftToRight),
-								|ui| {
-									ui.set_height(ui.available_width() * 0.5);
-									let response = ui.add(
-										egui::Button::new(UiIcon::new(item.icon).xlarge().build())
-											.selected(item.active)
-											.frame(true),
-									);
-									if response.clicked() {
-										self.handler.on_action(item.action);
-									}
-								},
-							);
-						}
-					}
-				});
-			});
-			ui.add_space(3.0);
-		})
-		.response
 	}
 }
