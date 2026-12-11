@@ -43,7 +43,7 @@ serde_rusqlite = "0.43.0"
 skrifa = "0.44.0"
 taffy = { version = "0.16.1", default-features = false, features = ["alloc", "std", "block_layout", "flexbox", "taffy_tree", "content_size"] }
 thiserror = "2.0.19"
-wgpu = "30.0.0"
+wgpu = { version = "31.0", default-features = false, features = ["std", "vulkan"] }
 winit = "0.30.13"
 xdg = "3.0.0"
 zip = "9.0.5"
@@ -66,6 +66,9 @@ lto = "thin"
 
 [patch.crates-io]
 winit = { git = "https://github.com/ksonny/winit", rev = "3dfe4bd368ea8763e902653ef598e219d2a0dccd" }
-egui = { git = "https://github.com/ksonny/egui", rev = "e589a1b9a7f145dd1003dbb1a94a419cbda32ea6" }
-egui-wgpu = { git = "https://github.com/ksonny/egui/", rev = "e589a1b9a7f145dd1003dbb1a94a419cbda32ea6" }
-egui-winit = { git = "https://github.com/ksonny/egui", rev = "e589a1b9a7f145dd1003dbb1a94a419cbda32ea6" }
+egui = { git = "https://github.com/ksonny/egui", rev = "a26bd4bbc" }
+egui-wgpu = { git = "https://github.com/ksonny/egui", rev = "a26bd4bbc" }
+egui-winit = { git = "https://github.com/ksonny/egui", rev = "a26bd4bbc" }
+# egui = { path = "../egui/crates/egui" }
+# egui-wgpu = { path = "../egui/crates/egui-wgpu" }
+# egui-winit = { path = "../egui/crates/egui-winit" }
