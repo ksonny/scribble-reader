@@ -250,7 +250,7 @@ impl UiIcon<'_> {
 
 	pub(crate) fn large(self) -> Self {
 		Self {
-			icon_font: theme::TYPOGRAPHY.icons_font.clone(),
+			icon_font: FontId::new(theme::L_SIZE, theme::TYPOGRAPHY.icons_font_family.clone()),
 			text_font: FontId::new(theme::L_SIZE, FontFamily::Proportional),
 			..self
 		}
@@ -258,7 +258,7 @@ impl UiIcon<'_> {
 
 	pub(crate) fn xlarge(self) -> Self {
 		Self {
-			icon_font: theme::TYPOGRAPHY.icons_font.clone(),
+			icon_font: FontId::new(theme::XL_SIZE, theme::TYPOGRAPHY.icons_font_family.clone()),
 			text_font: FontId::new(theme::XL_SIZE, FontFamily::Proportional),
 			..self
 		}
