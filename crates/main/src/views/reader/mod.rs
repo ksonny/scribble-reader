@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use egui::Button;
 use egui::Color32;
+use egui::Panel;
 use egui::Rect;
 use egui::RichText;
 use illustrator::IllustratorAssistant;
@@ -35,8 +36,6 @@ use crate::renderer::Painter;
 use crate::ui::MainMenuBar;
 use crate::ui::MenuItem;
 use crate::ui::OnAction;
-use crate::ui::ToolBar;
-use crate::ui::ToolItem;
 use crate::ui::UiIcon;
 use crate::ui::theme;
 use crate::views::EventResult;
@@ -489,40 +488,6 @@ impl ViewHandle for ReaderView {
 					action: Action::Exit,
 				},
 			];
-			let tool_items = &[
-				None,
-				Some(ToolItem {
-					icon: Icon::ArrowLeft,
-					description: "Previous",
-					active: false,
-					action: Action::Previous,
-				}),
-				None,
-				Some(ToolItem {
-					icon: Icon::ListTree,
-					description: "Chapters",
-					active: matches!(self.mode, ReaderMode::Navigation),
-					action: Action::Chapters,
-				}),
-				Some(ToolItem {
-					icon: Icon::Cog,
-					description: "Settings",
-					active: matches!(
-						self.mode,
-						ReaderMode::ActionSettings | ReaderMode::ProfileSettings
-					),
-					action: Action::Settings,
-				}),
-				None,
-				Some(ToolItem {
-					icon: Icon::ArrowRight,
-					description: "Next",
-					active: false,
-					action: Action::Next,
-				}),
-				None,
-			];
-
 			let top_panel = egui::Panel::top("top").show(ui, |ui| {
 				let response = MainMenuBar::new(self, menu_items)
 					.with_loading(working)
@@ -542,8 +507,20 @@ impl ViewHandle for ReaderView {
 				self.active_rects.push(ui.content_rect())
 			}
 
-			let bottom_panel = egui::Panel::bottom("bottom")
-				.show(ui, |ui| ToolBar::new(self, tool_items, is_open).ui(ui));
+			let bottom_panel = Panel::bottom("bottom").show(ui, |ui| {
+				if is_open {
+					ui.disable();
+				}
+				ui.vertical(|ui| {
+					ui.add_space(5.0);
+					ui.horizontal(|ui| {
+						tools(self, ui);
+					});
+					ui.add_space(3.0);
+				})
+				.response
+			});
+
 			if !is_open {
 				self.active_rects.push(bottom_panel.response.interact_rect);
 			}
@@ -685,6 +662,54 @@ impl ViewHandle for ReaderView {
 			illustrator.shutdown();
 		}
 	}
+}
+
+fn tools(view: &mut ReaderView, ui: &mut egui::Ui) {
+	ui.columns(8, |columns| {
+		columns[1].centered_and_justified(|ui| {
+			if ui
+				.add(egui::Button::new(UiIcon::new(Icon::ArrowLeft).xlarge().build()).frame(true))
+				.clicked()
+			{
+				view.prev_page()
+			}
+		});
+		columns[3].centered_and_justified(|ui| {
+			if ui
+				.add(
+					egui::Button::new(UiIcon::new(Icon::ListTree).xlarge().build())
+						.frame(true)
+						.selected(matches!(view.mode, ReaderMode::Navigation)),
+				)
+				.clicked()
+			{
+				view.toggle_chapters()
+			}
+		});
+		columns[4].centered_and_justified(|ui| {
+			if ui
+				.add(
+					egui::Button::new(UiIcon::new(Icon::Cog).xlarge().build())
+						.frame(true)
+						.selected(matches!(
+							view.mode,
+							ReaderMode::ActionSettings | ReaderMode::ProfileSettings
+						)),
+				)
+				.clicked()
+			{
+				view.toggle_settings()
+			}
+		});
+		columns[6].centered_and_justified(|ui| {
+			if ui
+				.add(egui::Button::new(UiIcon::new(Icon::ArrowRight).xlarge().build()).frame(true))
+				.clicked()
+			{
+				view.next_page()
+			}
+		});
+	});
 }
 
 #[derive(Clone)]

@@ -43,8 +43,6 @@ use crate::renderer::Painter;
 use crate::ui::MainMenuBar;
 use crate::ui::MenuItem;
 use crate::ui::OnAction;
-use crate::ui::ToolBar;
-use crate::ui::ToolItem;
 use crate::ui::UiIcon;
 use crate::ui::theme;
 use crate::views::EventResult;
@@ -564,32 +562,6 @@ impl ViewHandle for LibraryView {
 					action: MenuAction::Exit,
 				},
 			];
-			let tool_items = &[
-				None,
-				Some(ToolItem {
-					icon: Icon::ArrowLeft,
-					description: "Previous",
-					active: false,
-					action: ToolAction::Prev,
-				}),
-				None,
-				None,
-				Some(ToolItem {
-					icon: Icon::ArrowDownNarrowWide,
-					description: "Sort",
-					active: false,
-					action: ToolAction::Sort,
-				}),
-				None,
-				None,
-				Some(ToolItem {
-					icon: Icon::ArrowRight,
-					description: "Next",
-					active: false,
-					action: ToolAction::Next,
-				}),
-				None,
-			];
 
 			let mut statusline = self.statusline.take().unwrap_or_default();
 			statusline.clear();
@@ -610,7 +582,19 @@ impl ViewHandle for LibraryView {
 
 			self.statusline = Some(statusline);
 
-			Panel::bottom("bottom").show(ui, |ui| ToolBar::new(self, tool_items, is_open).ui(ui));
+			Panel::bottom("bottom").show(ui, |ui| {
+				if is_open {
+					ui.disable();
+				}
+				ui.vertical(|ui| {
+					ui.add_space(5.0);
+					ui.horizontal(|ui| {
+						tools(self, ui);
+					});
+					ui.add_space(3.0);
+				})
+				.response
+			});
 
 			CentralPanel::default().show(ui, |ui| {
 				if is_open {
@@ -708,6 +692,38 @@ impl ViewHandle for LibraryView {
 	fn rescale(&mut self, scale_factor: f32) {
 		let _ = scale_factor;
 	}
+}
+
+fn tools(view: &mut LibraryView, ui: &mut egui::Ui) {
+	ui.columns(9, |columns| {
+		columns[1].centered_and_justified(|ui| {
+			if ui
+				.add(egui::Button::new(UiIcon::new(Icon::ArrowLeft).xlarge().build()).frame(true))
+				.clicked()
+			{
+				view.prev_page()
+			}
+		});
+		columns[4].centered_and_justified(|ui| {
+			if ui
+				.add(
+					egui::Button::new(UiIcon::new(Icon::ArrowDownNarrowWide).xlarge().build())
+						.frame(true),
+				)
+				.clicked()
+			{
+				view.sort_by_next()
+			}
+		});
+		columns[7].centered_and_justified(|ui| {
+			if ui
+				.add(egui::Button::new(UiIcon::new(Icon::ArrowRight).xlarge().build()).frame(true))
+				.clicked()
+			{
+				view.next_page()
+			}
+		});
+	});
 }
 
 impl BookCard {
