@@ -583,9 +583,9 @@ impl ViewHandle for LibraryView {
 					ui.vertical(|ui| {
 						ui.add_space(5.0);
 						let response = ui.horizontal(|ui| {
-							let width = ui.available_width() - 80.;
 							ui.centered_and_justified(|ui| {
-								ui.set_width(width);
+								ui.set_width(ui.available_width() - 80.);
+
 								tools(self, ui)
 							})
 							.inner

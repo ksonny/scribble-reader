@@ -513,10 +513,11 @@ impl ViewHandle for ReaderView {
 				}
 				ui.vertical(|ui| {
 					ui.add_space(5.0);
-					let width = ui.available_width() - 80.;
-					ui.centered_and_justified(|ui| {
-						ui.set_width(width);
-						tools(self, ui);
+					ui.horizontal(|ui| {
+						ui.centered_and_justified(|ui| {
+							ui.set_width(ui.available_width() - 80.);
+							tools(self, ui);
+						})
 					});
 					ui.add_space(3.0);
 				})
@@ -668,7 +669,7 @@ impl ViewHandle for ReaderView {
 
 fn tools(view: &mut ReaderView, ui: &mut egui::Ui) {
 	ui.columns(6, |columns| {
-		columns[1].centered_and_justified(|ui| {
+		columns[0].centered_and_justified(|ui| {
 			if ui
 				.add(egui::Button::new(UiIcon::new(Icon::ArrowLeft).xlarge().build()).frame(true))
 				.clicked()
