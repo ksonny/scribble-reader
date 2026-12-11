@@ -2,7 +2,6 @@
 use std::array;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
-use std::fmt::Display;
 use std::fmt::Write;
 use std::io;
 use std::sync::Arc;
@@ -62,7 +61,7 @@ struct BookCard {
 	added_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum SortBy {
 	#[default]
 	Modified,
@@ -70,12 +69,12 @@ enum SortBy {
 	Opened,
 }
 
-impl Display for SortBy {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl SortBy {
+	fn as_str(&self) -> &str {
 		match self {
-			SortBy::Modified => write!(f, "Modified order"),
-			SortBy::Added => write!(f, "Added order"),
-			SortBy::Opened => write!(f, "Opened order"),
+			SortBy::Modified => "Modified order",
+			SortBy::Added => "Added order",
+			SortBy::Opened => "Opened order",
 		}
 	}
 }
@@ -416,11 +415,15 @@ impl LibraryView {
 	}
 
 	fn sort_by_next(&mut self) {
-		self.shelves.sort_by = match self.shelves.sort_by {
+		self.sort_by(match self.shelves.sort_by {
 			SortBy::Opened => SortBy::Modified,
 			SortBy::Modified => SortBy::Added,
 			SortBy::Added => SortBy::Opened,
-		};
+		});
+	}
+
+	fn sort_by(&mut self, sort_by: SortBy) {
+		self.shelves.sort_by = sort_by;
 		self.shelves.sort_books();
 		self.cards = read_cards(
 			&mut self.shelves,
@@ -569,7 +572,13 @@ impl ViewHandle for LibraryView {
 			let books = self.shelves.books.len();
 			let (full_pages, part_page) = (books / LIBRARY_LIST_SIZE, books % LIBRARY_LIST_SIZE);
 			let pages = full_pages + part_page.min(1);
-			let _ = write!(statusline, "{} {} / {}", self.shelves.sort_by, page, pages);
+			let _ = write!(
+				statusline,
+				"{} {} / {}",
+				self.shelves.sort_by.as_str(),
+				page,
+				pages
+			);
 
 			let working = self.scribe.working();
 			let top_panel = Panel::top("top").show(ui, |ui| {
@@ -578,23 +587,25 @@ impl ViewHandle for LibraryView {
 					.with_status(Some(&statusline))
 					.ui(ui)
 			});
-			let is_open = top_panel.inner.context_menu_opened();
-
 			self.statusline = Some(statusline);
 
-			Panel::bottom("bottom").show(ui, |ui| {
-				if is_open {
-					ui.disable();
-				}
-				ui.vertical(|ui| {
-					ui.add_space(5.0);
-					ui.horizontal(|ui| {
-						tools(self, ui);
-					});
-					ui.add_space(3.0);
+			let is_top_open = top_panel.inner.context_menu_opened();
+
+			let tools_response = Panel::bottom("bottom")
+				.show(ui, |ui| {
+					if is_top_open {
+						ui.disable();
+					}
+					ui.vertical(|ui| {
+						ui.add_space(5.0);
+						let response = ui.horizontal(|ui| tools(self, ui));
+						ui.add_space(3.0);
+						response.inner
+					})
+					.inner
 				})
-				.response
-			});
+				.inner;
+			let is_open = is_top_open || tools_response.sort_menu_open;
 
 			CentralPanel::default().show(ui, |ui| {
 				if is_open {
@@ -694,8 +705,12 @@ impl ViewHandle for LibraryView {
 	}
 }
 
-fn tools(view: &mut LibraryView, ui: &mut egui::Ui) {
-	ui.columns(9, |columns| {
+struct ToolResponse {
+	sort_menu_open: bool,
+}
+
+fn tools(view: &mut LibraryView, ui: &mut egui::Ui) -> ToolResponse {
+	let sort_menu = ui.columns(9, |columns| {
 		columns[1].centered_and_justified(|ui| {
 			if ui
 				.add(egui::Button::new(UiIcon::new(Icon::ArrowLeft).xlarge().build()).frame(true))
@@ -704,17 +719,39 @@ fn tools(view: &mut LibraryView, ui: &mut egui::Ui) {
 				view.prev_page()
 			}
 		});
-		columns[4].centered_and_justified(|ui| {
-			if ui
-				.add(
-					egui::Button::new(UiIcon::new(Icon::ArrowDownNarrowWide).xlarge().build())
-						.frame(true),
+		let sort_menu = columns[4]
+			.centered_and_justified(|ui| {
+				ui.menu_button(
+					UiIcon::new(Icon::ArrowDownNarrowWide).xlarge().build(),
+					|ui| {
+						for sort_by in [SortBy::Modified, SortBy::Added, SortBy::Opened] {
+							let icon = match sort_by {
+								SortBy::Modified => Icon::Save,
+								SortBy::Added => Icon::FilePlus,
+								SortBy::Opened => Icon::Eye,
+							};
+							let color = if view.shelves.sort_by == sort_by {
+								Color32::BLUE
+							} else {
+								Color32::BLACK
+							};
+							if ui
+								.button(
+									UiIcon::new(icon)
+										.large()
+										.text(sort_by.as_str())
+										.color(color)
+										.build(),
+								)
+								.clicked()
+							{
+								view.sort_by(sort_by);
+							}
+						}
+					},
 				)
-				.clicked()
-			{
-				view.sort_by_next()
-			}
-		});
+			})
+			.inner;
 		columns[7].centered_and_justified(|ui| {
 			if ui
 				.add(egui::Button::new(UiIcon::new(Icon::ArrowRight).xlarge().build()).frame(true))
@@ -723,7 +760,17 @@ fn tools(view: &mut LibraryView, ui: &mut egui::Ui) {
 				view.next_page()
 			}
 		});
+
+		// Double click on button sorts by next
+		if sort_menu.response.clicked() && !sort_menu.response.context_menu_opened() {
+			view.sort_by_next()
+		}
+
+		sort_menu.inner
 	});
+	ToolResponse {
+		sort_menu_open: sort_menu.is_some(),
+	}
 }
 
 impl BookCard {
