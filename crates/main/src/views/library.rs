@@ -499,14 +499,8 @@ fn load_thumbnail(
 enum MenuAction {
 	Exit,
 	Scan,
+	#[cfg(debug_assertions)]
 	OpenExperiment,
-}
-
-#[derive(Clone, Copy)]
-enum ToolAction {
-	Prev,
-	Next,
-	Sort,
 }
 
 impl OnAction<MenuAction> for LibraryView {
@@ -518,19 +512,10 @@ impl OnAction<MenuAction> for LibraryView {
 			MenuAction::Scan => {
 				self.scribe.scan();
 			}
+			#[cfg(debug_assertions)]
 			MenuAction::OpenExperiment => {
 				self.bell.send_event(AppEvent::OpenExperiments);
 			}
-		}
-	}
-}
-
-impl OnAction<ToolAction> for LibraryView {
-	fn on_action(&mut self, action: ToolAction) {
-		match action {
-			ToolAction::Prev => self.prev_page(),
-			ToolAction::Next => self.next_page(),
-			ToolAction::Sort => self.sort_by_next(),
 		}
 	}
 }
@@ -550,8 +535,9 @@ impl ViewHandle for LibraryView {
 					active: false,
 					action: MenuAction::Scan,
 				},
+				#[cfg(debug_assertions)]
 				MenuItem {
-					icon: Icon::RefreshCw,
+					icon: Icon::FlaskConical,
 					description: "Experiment",
 					active: false,
 					action: MenuAction::OpenExperiment,
@@ -596,7 +582,14 @@ impl ViewHandle for LibraryView {
 					}
 					ui.vertical(|ui| {
 						ui.add_space(5.0);
-						let response = ui.horizontal(|ui| tools(self, ui));
+						let response = ui.horizontal(|ui| {
+							let width = ui.available_width() - 80.;
+							ui.centered_and_justified(|ui| {
+								ui.set_width(width);
+								tools(self, ui)
+							})
+							.inner
+						});
 						ui.add_space(3.0);
 						response.inner
 					})
@@ -708,16 +701,22 @@ struct ToolResponse {
 }
 
 fn tools(view: &mut LibraryView, ui: &mut egui::Ui) -> ToolResponse {
-	let sort_menu = ui.columns(9, |columns| {
-		columns[1].centered_and_justified(|ui| {
-			if ui
-				.add(egui::Button::new(UiIcon::new(Icon::ArrowLeft).xlarge().build()).frame(true))
-				.clicked()
-			{
-				view.prev_page()
-			}
-		});
-		let sort_menu = columns[4]
+	let sort_menu = ui.columns(6, |columns| {
+		columns[0].with_layout(
+			egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+			|ui| {
+				if ui
+					.add(
+						egui::Button::new(UiIcon::new(Icon::ArrowLeft).xlarge().build())
+							.frame(true),
+					)
+					.clicked()
+				{
+					view.prev_page()
+				}
+			},
+		);
+		let sort_menu = columns[2]
 			.centered_and_justified(|ui| {
 				ui.menu_button(
 					UiIcon::new(Icon::ArrowDownNarrowWide).xlarge().build(),
@@ -756,7 +755,31 @@ fn tools(view: &mut LibraryView, ui: &mut egui::Ui) -> ToolResponse {
 				)
 			})
 			.inner;
-		columns[7].centered_and_justified(|ui| {
+		columns[3].with_layout(
+			egui::Layout::centered_and_justified(egui::Direction::RightToLeft),
+			|ui| {
+				if ui
+					.add(
+						egui::Button::new(
+							UiIcon::new(Icon::RefreshCw)
+								.xlarge()
+								.color(if view.scribe.working() {
+									Color32::GRAY
+								} else {
+									Color32::BLACK
+								})
+								.build(),
+						)
+						.frame(true),
+					)
+					.clicked()
+					&& !view.scribe.working()
+				{
+					view.scribe.scan()
+				}
+			},
+		);
+		columns[5].centered_and_justified(|ui| {
 			if ui
 				.add(egui::Button::new(UiIcon::new(Icon::ArrowRight).xlarge().build()).frame(true))
 				.clicked()

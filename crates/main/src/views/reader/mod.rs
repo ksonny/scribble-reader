@@ -513,7 +513,9 @@ impl ViewHandle for ReaderView {
 				}
 				ui.vertical(|ui| {
 					ui.add_space(5.0);
-					ui.horizontal(|ui| {
+					let width = ui.available_width() - 80.;
+					ui.centered_and_justified(|ui| {
+						ui.set_width(width);
 						tools(self, ui);
 					});
 					ui.add_space(3.0);
@@ -665,7 +667,7 @@ impl ViewHandle for ReaderView {
 }
 
 fn tools(view: &mut ReaderView, ui: &mut egui::Ui) {
-	ui.columns(8, |columns| {
+	ui.columns(6, |columns| {
 		columns[1].centered_and_justified(|ui| {
 			if ui
 				.add(egui::Button::new(UiIcon::new(Icon::ArrowLeft).xlarge().build()).frame(true))
@@ -674,7 +676,7 @@ fn tools(view: &mut ReaderView, ui: &mut egui::Ui) {
 				view.prev_page()
 			}
 		});
-		columns[3].centered_and_justified(|ui| {
+		columns[2].centered_and_justified(|ui| {
 			if ui
 				.add(
 					egui::Button::new(UiIcon::new(Icon::ListTree).xlarge().build())
@@ -686,7 +688,7 @@ fn tools(view: &mut ReaderView, ui: &mut egui::Ui) {
 				view.toggle_chapters()
 			}
 		});
-		columns[4].centered_and_justified(|ui| {
+		columns[3].centered_and_justified(|ui| {
 			if ui
 				.add(
 					egui::Button::new(UiIcon::new(Icon::Cog).xlarge().build())
@@ -701,7 +703,7 @@ fn tools(view: &mut ReaderView, ui: &mut egui::Ui) {
 				view.toggle_settings()
 			}
 		});
-		columns[6].centered_and_justified(|ui| {
+		columns[5].centered_and_justified(|ui| {
 			if ui
 				.add(egui::Button::new(UiIcon::new(Icon::ArrowRight).xlarge().build()).frame(true))
 				.clicked()
