@@ -67,6 +67,7 @@ enum SortBy {
 	Modified,
 	Added,
 	Opened,
+	Title,
 }
 
 impl SortBy {
@@ -75,31 +76,26 @@ impl SortBy {
 			SortBy::Modified => "Modified order",
 			SortBy::Added => "Added order",
 			SortBy::Opened => "Opened order",
+			SortBy::Title => "Title order",
 		}
 	}
 }
 
-#[derive(Debug, PartialEq, PartialOrd, Eq, Ord)]
-struct SortKey {
+#[derive(Debug)]
+struct Sortable {
 	modified_at: i64,
 	added_at: i64,
 	opened_at: Option<i64>,
+	title: Option<Arc<String>>,
 }
 
-impl SortKey {
+impl Sortable {
 	fn new(book: &Book) -> Self {
 		Self {
 			modified_at: book.modified_at.timestamp(),
 			added_at: book.added_at.timestamp(),
 			opened_at: book.opened_at.as_ref().map(DateTime::timestamp),
-		}
-	}
-
-	fn select(&self, sort_by: SortBy) -> i64 {
-		match sort_by {
-			SortBy::Modified => self.modified_at,
-			SortBy::Added => self.added_at,
-			SortBy::Opened => self.opened_at.unwrap_or(0),
+			title: book.title.clone(),
 		}
 	}
 }
@@ -268,15 +264,9 @@ impl ThumbnailAtlas {
 	}
 }
 
-impl Shelves {
-	// * allocate big texture (figure out thumbnail size and how many could be fit)
-	// * struct for keepng track of which thumbnail is where
-	// * batch upload thumbnail to texture
-}
-
 struct Shelves {
 	books: BTreeMap<BookId, Book>,
-	sorted: Vec<(BookId, SortKey)>,
+	sorted: Vec<(BookId, Sortable)>,
 	sort_by: SortBy,
 	thumbnails: ThumbnailAtlas,
 }
@@ -289,7 +279,10 @@ impl Shelves {
 	) -> Self {
 		log::info!("Open library with {} books", books.len());
 		let thumbnails = ThumbnailAtlas::new(pixelator);
-		let sorted = books.iter().map(|(id, b)| (*id, SortKey::new(b))).collect();
+		let sorted = books
+			.iter()
+			.map(|(id, b)| (*id, Sortable::new(b)))
+			.collect();
 		let mut shelves = Self {
 			books,
 			sort_by,
@@ -304,7 +297,7 @@ impl Shelves {
 		self.thumbnails.remove(&book.id);
 		self.books.insert(book.id, book);
 		self.sorted
-			.splice(.., self.books.iter().map(|(id, b)| (*id, SortKey::new(b))));
+			.splice(.., self.books.iter().map(|(id, b)| (*id, Sortable::new(b))));
 		self.sort_books();
 	}
 
@@ -312,13 +305,17 @@ impl Shelves {
 		self.thumbnails.remove(&book_id);
 		self.books.remove(&book_id);
 		self.sorted
-			.splice(.., self.books.iter().map(|(id, b)| (*id, SortKey::new(b))));
+			.splice(.., self.books.iter().map(|(id, b)| (*id, Sortable::new(b))));
 		self.sort_books();
 	}
 
 	fn sort_books(&mut self) {
-		self.sorted
-			.sort_by_key(|(_, k)| Reverse(k.select(self.sort_by)));
+		match self.sort_by {
+			SortBy::Modified => self.sorted.sort_by_key(|(_, k)| Reverse(k.modified_at)),
+			SortBy::Added => self.sorted.sort_by_key(|(_, k)| Reverse(k.added_at)),
+			SortBy::Opened => self.sorted.sort_by_key(|(_, k)| Reverse(k.opened_at)),
+			SortBy::Title => self.sorted.sort_by_key(|(_, k)| k.title.clone()),
+		}
 	}
 
 	fn book(&self, id: BookId) -> Option<&Book> {
@@ -418,7 +415,8 @@ impl LibraryView {
 		self.sort_by(match self.shelves.sort_by {
 			SortBy::Opened => SortBy::Modified,
 			SortBy::Modified => SortBy::Added,
-			SortBy::Added => SortBy::Opened,
+			SortBy::Added => SortBy::Title,
+			SortBy::Title => SortBy::Opened,
 		});
 	}
 
@@ -724,14 +722,20 @@ fn tools(view: &mut LibraryView, ui: &mut egui::Ui) -> ToolResponse {
 				ui.menu_button(
 					UiIcon::new(Icon::ArrowDownNarrowWide).xlarge().build(),
 					|ui| {
-						for sort_by in [SortBy::Modified, SortBy::Added, SortBy::Opened] {
+						for sort_by in [
+							SortBy::Modified,
+							SortBy::Added,
+							SortBy::Opened,
+							SortBy::Title,
+						] {
 							let icon = match sort_by {
 								SortBy::Modified => Icon::Save,
 								SortBy::Added => Icon::FilePlus,
 								SortBy::Opened => Icon::Eye,
+								SortBy::Title => Icon::ArrowUpNarrowWide,
 							};
 							let color = if view.shelves.sort_by == sort_by {
-								Color32::BLUE
+								Color32::GRAY
 							} else {
 								Color32::BLACK
 							};
@@ -861,6 +865,15 @@ impl egui::Widget for BookCardUi<'_> {
 							ui.label(
 								RichText::new(format!(
 									"Added {}",
+									card.added_at.format("%e %b %H:%M")
+								))
+								.size(theme::S_SIZE),
+							);
+						}
+						SortBy::Title => {
+							ui.label(
+								RichText::new(format!(
+									"Title {}",
 									card.added_at.format("%e %b %H:%M")
 								))
 								.size(theme::S_SIZE),
