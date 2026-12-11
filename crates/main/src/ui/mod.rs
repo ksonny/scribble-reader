@@ -242,7 +242,7 @@ impl UiIcon<'_> {
 
 	pub(crate) fn size(self, size: f32) -> Self {
 		Self {
-			icon_font: theme::TYPOGRAPHY.icons_font.clone(),
+			icon_font: FontId::new(size, theme::TYPOGRAPHY.icons_font_family.clone()),
 			text_font: FontId::new(size, FontFamily::Proportional),
 			..self
 		}
