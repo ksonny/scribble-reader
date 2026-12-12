@@ -1,5 +1,7 @@
+use html5ever::local_name;
 use resvg::usvg;
 
+use markup5ever::namespace_prefix;
 use std::fmt;
 use std::fmt::Write;
 use std::io;
@@ -176,11 +178,17 @@ fn write_begin_node<W: fmt::Write>(w: &mut W, el: &html_parser::Element) -> Resu
 	write!(w, "{}", el.name.local)?;
 
 	for (name, value) in &el.attrs {
-		write!(w, " ")?;
-		if let Some(prefix) = &name.prefix {
-			write!(w, "{}:", prefix)?;
+		match (&name.prefix, &name.local) {
+			(Some(namespace_prefix!("xlink")), &local_name!("href")) => {
+				write!(w, r#" href="{value}""#)?;
+			}
+			(Some(prefix), local) => {
+				write!(w, r#" {prefix}:{local}="{value}""#)?;
+			}
+			(None, local) => {
+				write!(w, r#" {local}="{value}""#)?;
+			}
 		}
-		write!(w, r#"{}="{}""#, name.local, value)?;
 	}
 
 	write!(w, ">")

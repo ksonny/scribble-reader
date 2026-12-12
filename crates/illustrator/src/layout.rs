@@ -314,6 +314,16 @@ impl<'a> StyleSettings<'a> {
 				},
 				..Style::default()
 			},
+			local_name!("svg") => Style {
+				display: Display::Block,
+				margin: Rect {
+					top: zero(),
+					bottom: length(self.em_to_px(self.profile.padding.paragraph_em)),
+					left: zero(),
+					right: zero(),
+				},
+				..Style::default()
+			},
 			local_name!("img") => Style {
 				display: Display::Block,
 				margin: Rect {
@@ -534,11 +544,7 @@ impl<'layout> PageLayouter<'layout, PageLayouterEmpty> {
 
 					let container = taffy_tree.new_leaf_with_context(
 						Style {
-							display: Display::Flex,
-							justify_content: AlignContent {
-								keyword: AlignContentKeyword::Center,
-								safety: AlignmentSafety::Unsafe,
-							},
+							display: Display::Block,
 							..Style::default()
 						},
 						NodeContext::block(el.id.value()),

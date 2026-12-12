@@ -9,8 +9,11 @@ publish = false
 bitflags.workspace = true
 fixed.workspace = true
 html5ever.workspace = true
+image.workspace = true
 imagesize.workspace = true
 log.workspace = true
+markup5ever.workspace = true
+pixelator.workspace = true
 pollster.workspace = true
 resvg.workspace = true
 scribe-epub.workspace = true
@@ -20,8 +23,6 @@ taffy.workspace = true
 thiserror.workspace = true
 wrangler.workspace = true
 zip.workspace = true
-pixelator.workspace = true
-image.workspace = true
 
 [dev-dependencies]
 env_logger.workspace = true
