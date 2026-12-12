@@ -9,20 +9,22 @@ use ab_glyph::VariableFont;
 use fixed::types::I26F6;
 use language_tags::LanguageTag;
 use read_fonts::TableProvider;
+use skrifa::FontRef;
 use skrifa::MetadataProvider;
+use skrifa::instance::Location;
 
 use crate::Axis;
 use crate::Family;
 use crate::FontOptions;
 use crate::shaper::ShapeFaceRef;
 
-pub(crate) struct FontEntry {
+pub struct FontEntry {
 	pub(crate) hash: u64,
 	pub(crate) families: Vec<(String, Option<LanguageTag>)>,
 	pub(crate) italic: bool,
 	pub(crate) shaper_data: harfrust::ShaperData,
-	pub(crate) data: Cow<'static, [u8]>,
-	pub(crate) font_index: u32,
+	data: Cow<'static, [u8]>,
+	font_index: u32,
 }
 
 impl FontEntry {
@@ -31,9 +33,13 @@ impl FontEntry {
 			.iter()
 			.any(|(family, _)| family == family_name)
 	}
+
+	pub fn font(&self) -> Result<FontRef<'_>, read_fonts::ReadError> {
+		FontRef::from_index(&self.data, self.font_index)
+	}
 }
 
-pub(crate) struct FontFallback {
+pub struct FontFallback {
 	pub(crate) shaper_data: harfrust::ShaperData,
 	pub(crate) data: Cow<'static, [u8]>,
 	pub(crate) font_index: u32,
@@ -135,7 +141,7 @@ struct SculpterFontsInner {
 pub struct SculpterFonts(Arc<SculpterFontsInner>);
 
 impl SculpterFonts {
-	pub(crate) fn find_font<'a>(&'a self, fo: &FontOptions<'_>) -> Option<&'a FontEntry> {
+	pub fn find_font<'a>(&'a self, fo: &FontOptions<'_>) -> Option<&'a FontEntry> {
 		let family_name = match fo.family {
 			Family::Name(s) => s,
 			Family::Serif => &self.0.family_serif,
@@ -150,7 +156,7 @@ impl SculpterFonts {
 		Some(font)
 	}
 
-	pub(crate) fn font_fallbacks(&self) -> &[FontFallback] {
+	pub fn font_fallbacks(&self) -> &[FontFallback] {
 		&self.0.font_fallbacks
 	}
 }
@@ -255,6 +261,7 @@ fn collect_families(
 pub(crate) struct FontStackEntry<'font> {
 	pub(crate) face_ref: ShapeFaceRef,
 	pub(crate) font: harfrust::FontRef<'font>,
+	pub(crate) location: Location,
 	pub(crate) shaper_data: &'font harfrust::ShaperData,
 	pub(crate) shaper_instance: Option<harfrust::ShaperInstance>,
 	pub(crate) printer_font: ab_glyph::FontRef<'font>,
@@ -297,11 +304,16 @@ impl<'font> SculpterFontStack<'font> {
 				font_opts.family.to_string(),
 			))?;
 		let face_ref = ShapeFaceRef(self.stack.len() as u16);
-		let font = harfrust::FontRef::from_index(&entry.data, entry.font_index)?;
-		let shaper_instance = harfrust::ShaperInstance::from_variations(
-			&font,
-			font_opts.variations.iter().map(harfrust::Variation::from),
-		);
+		let font = entry.font()?;
+		let location = font.axes().location(font_opts.variations.iter().map(|v| {
+			skrifa::setting::VariationSetting::new(
+				skrifa::Tag::new(v.axis.as_bytes()),
+				v.value.to_num(),
+			)
+		}));
+		let shaper_instance =
+			harfrust::ShaperInstance::from_coords(&font, location.coords().iter().cloned());
+
 		let printer_font = {
 			let mut f = ab_glyph::FontRef::try_from_slice_and_index(&entry.data, entry.font_index)?;
 			for v in &font_opts.variations {
@@ -319,6 +331,7 @@ impl<'font> SculpterFontStack<'font> {
 		self.stack.push(FontStackEntry {
 			face_ref,
 			font,
+			location,
 			shaper_data: &entry.shaper_data,
 			shaper_instance: Some(shaper_instance),
 			printer_font,
@@ -341,6 +354,7 @@ impl<'font> SculpterFontStack<'font> {
 			self.stack.push(FontStackEntry {
 				face_ref,
 				font,
+				location: Location::default(),
 				shaper_data: &entry.shaper_data,
 				shaper_instance: None,
 				printer_font,

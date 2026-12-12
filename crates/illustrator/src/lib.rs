@@ -19,7 +19,6 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 
 use bitflags::bitflags;
-use fixed::types::I26F6;
 use fixed::types::U26F6;
 use pixelator::PixelatorAssistant;
 use pixelator::PixelatorTextures;
@@ -342,12 +341,7 @@ impl IllustratorBuilder {
 			stack.add_fallbacks()?;
 			stack
 		};
-		let sculpter = sculpter::create_sculpter(
-			&font_stack,
-			SculpterOptions {
-				raster_sub_pixel_mask: I26F6::from_bits(!0b1),
-			},
-		);
+		let sculpter = sculpter::create_sculpter(&font_stack, SculpterOptions::default());
 		log::debug!(
 			"Created sculpter in {}",
 			Instant::now().duration_since(start).as_secs_f64()

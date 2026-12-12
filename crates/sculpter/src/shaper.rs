@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 
+use bytemuck::Pod;
+use bytemuck::Zeroable;
 use fixed::types::I26F6;
 
 use crate::SculpterFontStack;
@@ -51,7 +53,8 @@ impl std::fmt::Debug for GlyphPlan {
 	}
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Pod, Zeroable)]
 pub struct ShapeFaceRef(pub(crate) u16);
 
 struct SculpterFace<'sculpter> {

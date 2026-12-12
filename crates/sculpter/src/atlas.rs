@@ -1,8 +1,10 @@
 use std::marker::PhantomData;
 
 use image::Pixel;
+use tiny_skia::IntSize;
+use tiny_skia::Mask;
 
-pub const INITIAL_ATLAS_SIZE: u32 = 512;
+pub const ATLAS_GROWTH_SIZE: u32 = 512;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AtlasVersion(u64);
@@ -18,13 +20,7 @@ pub struct AtlasImage<P = image::Luma<u8>> {
 
 impl Default for AtlasImage {
 	fn default() -> Self {
-		Self {
-			width: 0,
-			height: 0,
-			pixels: Vec::new(),
-			version: 0,
-			_phantom: PhantomData,
-		}
+		Self::empty()
 	}
 }
 
@@ -34,13 +30,17 @@ pub enum AtlasGrowError {
 	ResizeAtlasTextureFailed,
 }
 
-#[derive(Debug, thiserror::Error)]
-pub enum AtlasCropError {
-	#[error("Failed to create image from slice")]
-	ImageFromSlice,
-}
-
 impl AtlasImage<image::Luma<u8>> {
+	pub fn empty() -> Self {
+		Self {
+			width: 0,
+			height: 0,
+			pixels: Vec::new(),
+			version: 0,
+			_phantom: PhantomData,
+		}
+	}
+
 	pub fn version(&self) -> AtlasVersion {
 		AtlasVersion(self.version)
 	}
@@ -97,6 +97,12 @@ impl AtlasImage<image::Luma<u8>> {
 	}
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum AtlasCropError {
+	#[error("Failed to create image from slice")]
+	CreateImage,
+}
+
 type GrayImageSlice<'a> = image::ImageBuffer<image::Luma<u8>, &'a mut [u8]>;
 
 impl AtlasImage<image::Luma<u8>> {
@@ -113,9 +119,32 @@ impl AtlasImage<image::Luma<u8>> {
 		let height = rect.height() as u32;
 		let mut image =
 			GrayImageSlice::from_raw(self.width, self.height, self.pixels.as_mut_slice())
-				.ok_or(AtlasCropError::ImageFromSlice)?;
+				.ok_or(AtlasCropError::CreateImage)?;
 
 		Ok(inner(image.sub_image(x, y, width, height)))
+	}
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum AtlasMaskError {
+	#[error("Failed to create mask")]
+	CreateMask,
+}
+
+impl AtlasImage<image::Luma<u8>> {
+	pub fn with_mask<T, F: FnOnce(&mut tiny_skia::Mask) -> T>(
+		&mut self,
+		inner: F,
+	) -> Result<T, AtlasMaskError> {
+		let pixels = std::mem::take(&mut self.pixels);
+		let mut mask = Mask::from_vec(
+			pixels,
+			IntSize::from_wh(self.width, self.height).ok_or(AtlasMaskError::CreateMask)?,
+		)
+		.ok_or(AtlasMaskError::CreateMask)?;
+		let result = inner(&mut mask);
+		self.pixels = mask.take();
+		Ok(result)
 	}
 }
 
@@ -125,14 +154,21 @@ mod tests {
 	use crate::atlas::AtlasGrowError;
 
 	#[test]
-	fn atlas_grow() -> Result<(), AtlasGrowError> {
+	fn test_atlas_growth() -> Result<(), AtlasGrowError> {
 		let mut atlas = AtlasImage::default();
-		let width = atlas.width() * 2;
-		let height = atlas.height() * 2;
-		assert!(width > 0 && height > 0, "Atlas initial size expected");
+
+		let width = atlas.width() + 512;
+		let height = atlas.height() + 512;
 		atlas.grow(width, height)?;
 		assert_eq!(width, atlas.width(), "Unexpected new width");
 		assert_eq!(height, atlas.height(), "Unexpected new height");
+
+		let width = atlas.width() + 512;
+		let height = atlas.height() + 512;
+		atlas.grow(width, height)?;
+		assert_eq!(width, atlas.width(), "Unexpected new width");
+		assert_eq!(height, atlas.height(), "Unexpected new height");
+
 		Ok(())
 	}
 }

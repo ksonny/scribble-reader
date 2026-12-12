@@ -11,7 +11,10 @@ pub use crate::fonts::SculpterFontStack;
 pub use crate::fonts::SculpterFontStackError;
 pub use crate::fonts::SculpterFonts;
 pub use crate::fonts::SculpterFontsBuilder;
+use crate::lines::StyledGlyphs;
 use crate::lines::StyledLines;
+use crate::printer::GlyphKey;
+use crate::printer::GlyphMapEntry;
 use crate::printer::SculpterPrinter;
 use crate::shaper::GlyphPlan;
 use crate::shaper::SculptureShaper;
@@ -20,7 +23,8 @@ pub use crate::shaper::ShapeFaceRef;
 mod atlas;
 mod fonts;
 mod lines;
-mod printer;
+pub mod printer;
+pub mod raster;
 mod shaper;
 
 pub type Fixed = I26F6;
@@ -91,15 +95,6 @@ impl Variation {
 	}
 }
 
-impl From<&Variation> for harfrust::Variation {
-	fn from(value: &Variation) -> Self {
-		harfrust::Variation::from((
-			harfrust::Tag::new(value.axis.as_bytes()),
-			value.value.to_num(),
-		))
-	}
-}
-
 #[derive(Debug)]
 pub struct FontOptions<'a> {
 	family: Family<'a>,
@@ -147,18 +142,23 @@ pub struct FontStyle {
 	pub line_height_em: Fixed,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct SculpterOptions {
 	/// Optimize atlas usage by masking out sub pixel bits
 	///
 	/// Only fraction bits are used.
 	pub raster_sub_pixel_mask: I26F6,
+	/// Upper bound for glyph atlas texture
+	///
+	/// Needs to be at least 512, which is the initial atlas size
+	pub max_glyph_texture_size: u32,
 }
 
 impl Default for SculpterOptions {
 	fn default() -> Self {
 		Self {
-			raster_sub_pixel_mask: I26F6::from_bits(!0),
+			raster_sub_pixel_mask: I26F6::from_bits(!0b1),
+			max_glyph_texture_size: 8192,
 		}
 	}
 }
@@ -168,7 +168,7 @@ pub fn create_sculpter<'sculpter, 'font>(
 	options: SculpterOptions,
 ) -> Sculpter<'sculpter> {
 	let shaper = SculptureShaper::new(font_stack);
-	let mut printer = SculpterPrinter::new([8192; 2]);
+	let mut printer = SculpterPrinter::new([options.max_glyph_texture_size; 2]);
 	for entry in font_stack.entries() {
 		printer.add(entry.printer_font.clone());
 	}
@@ -384,8 +384,14 @@ impl Sculpter<'_> {
 			let y_origin = block_height;
 
 			handle.glyphs_start = line.end();
-			self.printer
-				.print_line(x_origin, y_origin, line, &mut output, &self.options)?;
+			print_line(
+				&mut self.printer,
+				x_origin,
+				y_origin,
+				line,
+				&mut output,
+				&self.options,
+			)?;
 
 			let line_space = font_height * (line_style.line_height_em - I26F6::ONE);
 			if block_height + line_space > height_px {
@@ -400,6 +406,93 @@ impl Sculpter<'_> {
 			glyphs: output,
 		})
 	}
+}
+
+fn print_line(
+	printer: &mut SculpterPrinter,
+	x_origin: I26F6,
+	y_origin: I26F6,
+	styled_glyphs: StyledGlyphs<'_>,
+	glyphs: &mut Vec<DisplayGlyph>,
+	options: &SculpterOptions,
+) -> Result<(), SculpterPrinterError> {
+	let hyphen_style = styled_glyphs.hyphen_style();
+
+	let mut x_pos = x_origin;
+	for (style, glyph) in styled_glyphs {
+		if matches!(glyph.br, crate::shaper::BreakpointType::Newline) {
+			// Ignore newline characters included in print
+			continue;
+		}
+
+		let x_advance = glyph.pos.x_advance * style.font_size * PX_PER_PT;
+		let x_offset = glyph.pos.x_offset * style.font_size * PX_PER_PT;
+		let y_offset = glyph.pos.y_offset * style.font_size * PX_PER_PT;
+
+		let font_size = style.font_size * PX_PER_PT;
+		let sub_pixel = (x_pos + x_offset).frac();
+		let key = GlyphKey::from_glyph(glyph, font_size, sub_pixel, options);
+		let entry = if let Some(entry) = printer.get_entry(&key) {
+			entry
+		} else {
+			printer.alloc_glyph(key)?
+		};
+
+		if let Some(GlyphMapEntry { alloc, outline }) = entry {
+			let bounds = outline.px_bounds();
+
+			let x = x_pos + x_offset - sub_pixel + I26F6::from_num(bounds.min.x);
+			let y = y_origin + y_offset + I26F6::from_num(bounds.min.y);
+			let w = bounds.width();
+			let h = bounds.height();
+
+			let u = alloc.rectangle.min.x;
+			let v = alloc.rectangle.min.y;
+			let uv_w = bounds.width();
+			let uv_h = bounds.height();
+
+			glyphs.push(DisplayGlyph {
+				pos: [x.to_num(), y.to_num()],
+				dim: [w, h],
+				uv_pos: [u as u32, v as u32],
+				uv_dim: [uv_w as u32, uv_h as u32],
+			});
+		}
+		x_pos += x_advance;
+	}
+	if let Some(style) = hyphen_style {
+		let face_ref = style.face_ref;
+		let glyph_id = printer.fonts[face_ref.0 as usize].hyphen_glyph_id;
+		let font_size = style.font_size * PX_PER_PT;
+		let key = GlyphKey::new(face_ref, glyph_id, font_size, I26F6::ZERO);
+		let entry = if let Some(entry) = printer.get_entry(&key) {
+			entry
+		} else {
+			printer.alloc_glyph(key)?
+		};
+
+		if let Some(GlyphMapEntry { alloc, outline }) = entry {
+			let bounds = outline.px_bounds();
+
+			let x = x_pos + I26F6::from_num(bounds.min.x);
+			let y = y_origin + I26F6::from_num(bounds.min.y);
+			let w = bounds.width();
+			let h = bounds.height();
+
+			let u = alloc.rectangle.min.x;
+			let v = alloc.rectangle.min.y;
+			let uv_w = bounds.width();
+			let uv_h = bounds.height();
+
+			glyphs.push(DisplayGlyph {
+				pos: [x.to_num(), y.to_num()],
+				dim: [w, h],
+				uv_pos: [u as u32, v as u32],
+				uv_dim: [uv_w as u32, uv_h as u32],
+			});
+		}
+	}
+	Ok(())
 }
 
 impl Sculpter<'_> {

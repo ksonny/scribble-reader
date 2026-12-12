@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 ab_glyph.workspace = true
+bytemuck.workspace = true
 etagere.workspace = true
 fixed.workspace = true
 harfrust.workspace = true
@@ -16,3 +17,10 @@ log.workspace = true
 read-fonts.workspace = true
 skrifa.workspace = true
 thiserror.workspace = true
+tiny-skia.workspace = true
+
+[dev-dependencies]
+env_logger.workspace = true
+softbuffer = "0.4.8"
+thiserror.workspace = true
+winit.workspace = true
