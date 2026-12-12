@@ -1,6 +1,16 @@
 [workspace]
 resolver = "3"
-members = ["crates/main", "crates/illustrator", "crates/scribe", "crates/sculpter", "crates/app-android", "crates/wrangler", "crates/scribe-epub", "crates/pixelator", "crates/app"]
+members = [
+	"crates/app",
+	"crates/app-android",
+	"crates/illustrator",
+	"crates/main",
+	"crates/pixelator",
+	"crates/scribe",
+	"crates/scribe-epub",
+	"crates/sculpter",
+	"crates/wrangler",
+]
 
 [workspace.package]
 version = "0.1.18"

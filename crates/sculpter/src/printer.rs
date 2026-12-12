@@ -11,54 +11,17 @@ use etagere::Size;
 use etagere::size2;
 use fixed::types::I26F6;
 use fixed::types::U0F8;
-use image::GrayImage;
-use image::Pixel;
+use image::GenericImage as _;
 
 use crate::DisplayGlyph;
 use crate::PX_PER_PT;
 use crate::SculpterOptions;
 use crate::SculpterPrinterError;
+use crate::atlas::AtlasImage;
+use crate::atlas::INITIAL_ATLAS_SIZE;
 use crate::lines::StyledGlyphs;
 use crate::shaper::GlyphPlan;
 use crate::shaper::ShapeFaceRef;
-
-pub const INITIAL_ATLAS_SIZE: u32 = 512;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AtlasVersion(u64);
-
-#[derive(Debug)]
-pub struct AtlasImage {
-	inner: GrayImage,
-	version: u64,
-}
-
-impl Default for AtlasImage {
-	fn default() -> Self {
-		Self {
-			inner: GrayImage::new(INITIAL_ATLAS_SIZE, INITIAL_ATLAS_SIZE),
-			version: 0,
-		}
-	}
-}
-
-impl AtlasImage {
-	pub fn version(&self) -> AtlasVersion {
-		AtlasVersion(self.version)
-	}
-
-	pub fn height(&self) -> u32 {
-		self.inner.height()
-	}
-
-	pub fn width(&self) -> u32 {
-		self.inner.width()
-	}
-
-	pub fn as_raw(&self) -> &[u8] {
-		self.inner.as_raw()
-	}
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct GlyphKey {
@@ -75,7 +38,7 @@ impl GlyphKey {
 		sub_pixel: I26F6,
 		options: &SculpterOptions,
 	) -> Self {
-		let sub_pixel = sub_pixel & options.atlas_sub_pixel_mask;
+		let sub_pixel = sub_pixel & options.raster_sub_pixel_mask;
 
 		Self::new(
 			glyph.face_ref,
@@ -275,56 +238,28 @@ impl<'a> SculpterPrinter<'a> {
 		&mut self,
 		image: &mut AtlasImage,
 	) -> Result<(), SculpterPrinterError> {
-		if !self.write_queue.is_empty() {
-			let AtlasImage { inner, version } = image;
-
-			if log::log_enabled!(log::Level::Debug) {
-				self.log_atlas_stats(log::Level::Debug);
-			}
-
-			let atlas_size = self.allocator.size();
-			let atlas_width = atlas_size.width as u32;
-			let atlas_height = atlas_size.height as u32;
-
-			if inner.width() != atlas_width || inner.height() != atlas_height {
-				let new_len = image::Luma::<u8>::CHANNEL_COUNT as usize
-					* (atlas_width * atlas_height) as usize;
-
-				let mut data = std::mem::take(inner).into_raw();
-				data.clear();
-				data.resize(new_len, 0u8);
-				*inner = GrayImage::from_raw(atlas_width, atlas_height, data)
-					.ok_or(SculpterPrinterError::ResizeAtlasTextureFailed)?;
-
-				// Glyph resize, refresh all glyphs
-				for entry in self.glyph_map.values().flatten() {
-					let x0 = entry.alloc.rectangle.min.x as u32;
-					let y0 = entry.alloc.rectangle.min.y as u32;
-					entry.outline.draw(|x, y, c| {
-						let c = U0F8::saturating_from_num(c);
-						let c = image::Luma([c.to_bits()]);
-						inner.put_pixel(x0 + x, y0 + y, c);
-					});
-				}
-				self.write_queue.clear();
-				*version += 1;
-			} else if !self.write_queue.is_empty() {
-				for key in self.write_queue.drain(..) {
-					let Some(Some(entry)) = self.glyph_map.get(&key) else {
-						continue;
-					};
-
-					let x0 = entry.alloc.rectangle.min.x as u32;
-					let y0 = entry.alloc.rectangle.min.y as u32;
-					entry.outline.draw(|x, y, c| {
-						let c = U0F8::saturating_from_num(c);
-						let c = image::Luma([c.to_bits()]);
-						inner.put_pixel(x0 + x, y0 + y, c);
-					});
-				}
-				*version += 1;
-			}
+		if self.write_queue.is_empty() {
+			return Ok(());
 		}
+		if log::log_enabled!(log::Level::Debug) {
+			self.log_atlas_stats(log::Level::Debug);
+		}
+
+		let alloc_size = self.allocator.size();
+		image.grow(alloc_size.width as u32, alloc_size.height as u32)?;
+		for key in self.write_queue.drain(..) {
+			let Some(Some(entry)) = self.glyph_map.get(&key) else {
+				continue;
+			};
+
+			let mut view = image.crop(&entry.alloc.rectangle);
+			entry.outline.draw(|x, y, c| {
+				let c = U0F8::saturating_from_num(c);
+				let c = image::Luma([c.to_bits()]);
+				view.put_pixel(x, y, c);
+			});
+		}
+		image.bump_version();
 		Ok(())
 	}
 
