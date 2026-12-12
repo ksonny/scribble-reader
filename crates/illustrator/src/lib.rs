@@ -345,7 +345,7 @@ impl IllustratorBuilder {
 		let sculpter = sculpter::create_sculpter(
 			&font_stack,
 			SculpterOptions {
-				atlas_sub_pixel_mask: I26F6::from_bits(!0b1),
+				raster_sub_pixel_mask: I26F6::from_bits(!0b1),
 			},
 		);
 		log::debug!(

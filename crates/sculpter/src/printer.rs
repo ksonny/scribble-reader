@@ -75,7 +75,7 @@ impl GlyphKey {
 		sub_pixel: I26F6,
 		options: &SculpterOptions,
 	) -> Self {
-		let sub_pixel = sub_pixel & options.atlas_sub_pixel_mask;
+		let sub_pixel = sub_pixel & options.raster_sub_pixel_mask;
 
 		Self::new(
 			glyph.face_ref,

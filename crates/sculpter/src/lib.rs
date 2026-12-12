@@ -152,13 +152,13 @@ pub struct SculpterOptions {
 	/// Optimize atlas usage by masking out sub pixel bits
 	///
 	/// Only fraction bits are used.
-	pub atlas_sub_pixel_mask: I26F6,
+	pub raster_sub_pixel_mask: I26F6,
 }
 
 impl Default for SculpterOptions {
 	fn default() -> Self {
 		Self {
-			atlas_sub_pixel_mask: I26F6::from_bits(!0),
+			raster_sub_pixel_mask: I26F6::from_bits(!0),
 		}
 	}
 }
