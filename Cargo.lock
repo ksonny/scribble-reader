@@ -1592,6 +1592,7 @@ dependencies = [
  "imagesize",
  "log",
  "markup5ever",
+ "nom",
  "pixelator",
  "pollster",
  "resvg",

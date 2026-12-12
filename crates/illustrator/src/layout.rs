@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use fixed::types::U26F6;
 use html5ever::LocalName;
 use html5ever::local_name;
+use html5ever::ns;
 use image::RgbaImage;
 use pixelator::PixelatorAssistant;
 use pixelator::PixelatorTextures;
@@ -302,7 +303,7 @@ impl<'a> StyleSettings<'a> {
 			},
 			local_name!("hr") => Style {
 				display: Display::Block,
-				size: taffy::Size {
+				size: Size {
 					width: auto(),
 					height: length(self.em_to_px(1.2)),
 				},
@@ -515,15 +516,16 @@ impl<'layout> PageLayouter<'layout, PageLayouterEmpty> {
 
 		let content_id = taffy_tree.new_leaf(Style {
 			display: Display::Block,
-			size: taffy::Size {
+			flex_direction: FlexDirection::Column,
+			size: Size {
 				width: length(page_width),
 				height: auto(),
 			},
 			..Style::default()
 		})?;
 
-		let src_attr_name =
-			html5ever::QualName::new(None, html5ever::ns!(), html5ever::local_name!("src"));
+		let src_attr = html5ever::QualName::new(None, ns!(), local_name!("src"));
+		let height_attr = html5ever::QualName::new(None, ns!(), local_name!("height"));
 
 		let mut current = content_id;
 
@@ -540,11 +542,24 @@ impl<'layout> PageLayouter<'layout, PageLayouterEmpty> {
 		while let Some(edge) = node_iter.next() {
 			match edge {
 				EdgeRef::OpenElement(el) if el.local_name() == &local_name!("svg") => {
+					let height = el
+						.el
+						.attrs
+						.get(&height_attr)
+						.and_then(|v| parse_size(v).map(|(_, d)| d).ok())
+						.unwrap_or(auto());
 					let svg = read_svg(&mut svg_buf, &el, &mut node_iter)?;
-
 					let container = taffy_tree.new_leaf_with_context(
 						Style {
-							display: Display::Block,
+							display: Display::Flex,
+							size: Size {
+								width: length(page_width),
+								height: auto(),
+							},
+							justify_content: AlignContent {
+								keyword: AlignContentKeyword::Center,
+								safety: AlignmentSafety::Default,
+							},
 							..Style::default()
 						},
 						NodeContext::block(el.id.value()),
@@ -553,7 +568,13 @@ impl<'layout> PageLayouter<'layout, PageLayouterEmpty> {
 
 					let tree = usvg::Tree::from_str(svg, &svg_options)?;
 					let node = taffy_tree.new_leaf_with_context(
-						settings.element_style(el.local_name()),
+						Style {
+							size: Size {
+								width: auto(),
+								height,
+							},
+							..settings.element_style(el.local_name())
+						},
 						NodeContext::svg(el.id.value(), Arc::new(tree)),
 					)?;
 					taffy_tree.add_child(container, node)?;
@@ -564,9 +585,13 @@ impl<'layout> PageLayouter<'layout, PageLayouterEmpty> {
 					let container = taffy_tree.new_leaf_with_context(
 						Style {
 							display: Display::Flex,
+							size: Size {
+								width: length(page_width),
+								height: auto(),
+							},
 							justify_content: AlignContent {
 								keyword: AlignContentKeyword::Center,
-								safety: AlignmentSafety::Unsafe,
+								safety: AlignmentSafety::Default,
 							},
 							..Style::default()
 						},
@@ -583,10 +608,27 @@ impl<'layout> PageLayouter<'layout, PageLayouterEmpty> {
 				EdgeRef::OpenElement(el) if el.local_name() == &local_name!("img") => {
 					take_until_closed(&mut node_iter, el.id);
 
-					if let Some(src) = el.el.attrs.get(&src_attr_name)
+					if let Some(src) = el.el.attrs.get(&src_attr)
 						&& let Some(image) =
 							(svg_options.image_href_resolver.resolve_string)(src, &svg_options)
 					{
+						let container = taffy_tree.new_leaf_with_context(
+							Style {
+								display: Display::Flex,
+								size: Size {
+									width: length(page_width),
+									height: auto(),
+								},
+								justify_content: AlignContent {
+									keyword: AlignContentKeyword::Center,
+									safety: AlignmentSafety::Unsafe,
+								},
+								..Style::default()
+							},
+							NodeContext::block(el.id.value()),
+						)?;
+						taffy_tree.add_child(current, container)?;
+
 						match image {
 							usvg::ImageKind::JPEG(data)
 							| usvg::ImageKind::PNG(data)
@@ -606,23 +648,10 @@ impl<'layout> PageLayouter<'layout, PageLayouterEmpty> {
 										settings.element_style(el.local_name()),
 										NodeContext::image(el.id.value(), Arc::new(image)),
 									)?;
-									taffy_tree.add_child(current, node)?;
+									taffy_tree.add_child(container, node)?;
 								}
 							}
 							usvg::ImageKind::SVG(tree) => {
-								let container = taffy_tree.new_leaf_with_context(
-									Style {
-										display: Display::Flex,
-										justify_content: AlignContent {
-											keyword: AlignContentKeyword::Center,
-											safety: AlignmentSafety::Unsafe,
-										},
-										..Style::default()
-									},
-									NodeContext::block(el.id.value()),
-								)?;
-								taffy_tree.add_child(current, container)?;
-
 								let node = taffy_tree.new_leaf_with_context(
 									settings.element_style(el.local_name()),
 									NodeContext::svg(el.id.value(), Arc::new(tree)),
@@ -730,7 +759,7 @@ impl<'layout> PageLayouter<'layout, PageLayouterEmpty> {
 
 		taffy_tree.compute_layout_with_measure(
 			content_id,
-			taffy::Size::MAX_CONTENT,
+			Size::MAX_CONTENT,
 			|inputs, _node_id, node_context, style| {
 				compute_leaf_layout(
 					inputs,
@@ -742,20 +771,19 @@ impl<'layout> PageLayouter<'layout, PageLayouterEmpty> {
 							height: Some(height),
 						} = known_dimensions
 						{
-							return taffy::Size { width, height };
+							log::info!("known dims {}x{}", width, height);
+							return Size { width, height };
 						}
 						let Some(node_context) = node_context else {
-							return taffy::Size::ZERO;
+							return Size::ZERO;
 						};
 
 						let max_width = known_dimensions.width.or(match available_space.width {
-							AvailableSpace::MinContent => None,
-							AvailableSpace::MaxContent => Some(page_width),
+							AvailableSpace::MinContent | AvailableSpace::MaxContent => None,
 							AvailableSpace::Definite(width) => Some(width),
 						});
-						let max_height = known_dimensions.height.or(match available_space.width {
-							AvailableSpace::MinContent => None,
-							AvailableSpace::MaxContent => Some(page_height),
+						let max_height = known_dimensions.height.or(match available_space.height {
+							AvailableSpace::MinContent | AvailableSpace::MaxContent => None,
 							AvailableSpace::Definite(height) => Some(height),
 						});
 
@@ -764,7 +792,7 @@ impl<'layout> PageLayouter<'layout, PageLayouterEmpty> {
 								let max_width = max_width.unwrap_or(page_width);
 								let result =
 									sculpter.measure(handle, max_width as u32, min_line_height);
-								taffy::Size {
+								Size {
 									width: max_width,
 									height: result.height.to_num::<f32>().ceil(),
 								}
@@ -775,10 +803,10 @@ impl<'layout> PageLayouter<'layout, PageLayouterEmpty> {
 								let scale = scale_to_fit(
 									width,
 									height,
-									max_width.unwrap_or(page_width).min(page_width),
-									max_height.unwrap_or(page_height).min(page_height),
+									max_width.unwrap_or(width).min(page_width),
+									max_height.unwrap_or(height).min(page_height),
 								);
-								taffy::Size {
+								Size {
 									width: width * scale,
 									height: height * scale,
 								}
@@ -789,16 +817,16 @@ impl<'layout> PageLayouter<'layout, PageLayouterEmpty> {
 								let scale = scale_to_fit(
 									width,
 									height,
-									max_width.unwrap_or(page_width).min(page_width),
-									max_height.unwrap_or(page_height).min(page_height),
+									max_width.unwrap_or(width).min(page_width),
+									max_height.unwrap_or(height).min(page_height),
 								)
 								.min(settings.scale);
-								taffy::Size {
+								Size {
 									width: width * scale,
 									height: height * scale,
 								}
 							}
-							NodeContent::Block => taffy::Size::ZERO,
+							NodeContent::Block => Size::ZERO,
 						}
 					},
 				)
@@ -826,6 +854,23 @@ fn take_until_closed(
 			break;
 		}
 	}
+}
+
+fn parse_size(input: &str) -> nom::IResult<&str, Dimension> {
+	use nom::Parser;
+	use nom::branch;
+	use nom::bytes;
+	use nom::combinator;
+	use nom::number;
+
+	let (input, v) = number::float().parse(input)?;
+	branch::alt((
+		combinator::map(bytes::tag("%"), |_: &str| percent(v)),
+		combinator::map(combinator::opt(bytes::tag("px")), |_: Option<&str>| {
+			length(v)
+		}),
+	))
+	.parse(input)
 }
 
 struct PageBreaker {
@@ -866,7 +911,7 @@ impl PageBreaker {
 		&mut self,
 		el: U26F6,
 		pos: taffy::Point<f32>,
-		size: taffy::Size<f32>,
+		size: Size<f32>,
 		content: TContent,
 	) {
 		debug_assert!(
@@ -995,7 +1040,7 @@ impl<'layout> PageLayouter<'layout, PageLayouterLoaded> {
 									breaker.add_content(
 										el + part_el,
 										pos,
-										taffy::Size {
+										Size {
 											width: l.size.width,
 											height: block_height,
 										},
@@ -1052,7 +1097,7 @@ impl<'layout> PageLayouter<'layout, PageLayouterLoaded> {
 							breaker.add_content(
 								U26F6::from_num(ctx.element),
 								cursor,
-								taffy::Size {
+								Size {
 									width: (svg_size.width() * scale).round(),
 									height: (svg_size.height() * scale).round(),
 								},
@@ -1081,7 +1126,7 @@ impl<'layout> PageLayouter<'layout, PageLayouterLoaded> {
 							breaker.add_content(
 								U26F6::from_num(ctx.element),
 								cursor,
-								taffy::Size {
+								Size {
 									width: (image_width as f32 * scale).round(),
 									height: (image_height as f32 * scale).round(),
 								},
