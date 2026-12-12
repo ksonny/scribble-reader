@@ -1,4 +1,5 @@
-use image::GrayImage;
+use std::marker::PhantomData;
+
 use image::Pixel;
 
 pub const INITIAL_ATLAS_SIZE: u32 = 512;
@@ -7,16 +8,22 @@ pub const INITIAL_ATLAS_SIZE: u32 = 512;
 pub struct AtlasVersion(u64);
 
 #[derive(Debug)]
-pub struct AtlasImage {
-	inner: GrayImage,
+pub struct AtlasImage<P = image::Luma<u8>> {
+	width: u32,
+	height: u32,
+	pixels: Vec<u8>,
 	version: u64,
+	_phantom: PhantomData<P>,
 }
 
 impl Default for AtlasImage {
 	fn default() -> Self {
 		Self {
-			inner: GrayImage::new(INITIAL_ATLAS_SIZE, INITIAL_ATLAS_SIZE),
+			width: 0,
+			height: 0,
+			pixels: Vec::new(),
 			version: 0,
+			_phantom: PhantomData,
 		}
 	}
 }
@@ -27,7 +34,13 @@ pub enum AtlasGrowError {
 	ResizeAtlasTextureFailed,
 }
 
-impl AtlasImage {
+#[derive(Debug, thiserror::Error)]
+pub enum AtlasCropError {
+	#[error("Failed to create image from slice")]
+	ImageFromSlice,
+}
+
+impl AtlasImage<image::Luma<u8>> {
 	pub fn version(&self) -> AtlasVersion {
 		AtlasVersion(self.version)
 	}
@@ -37,58 +50,72 @@ impl AtlasImage {
 	}
 
 	pub fn height(&self) -> u32 {
-		self.inner.height()
+		self.height
 	}
 
 	pub fn width(&self) -> u32 {
-		self.inner.width()
+		self.width
 	}
 
 	pub fn as_raw(&self) -> &[u8] {
-		self.inner.as_raw()
+		&self.pixels
 	}
 
 	pub fn grow(&mut self, width: u32, height: u32) -> Result<(), AtlasGrowError> {
-		let w0 = self.inner.width();
-		let h0 = self.inner.height();
+		let w0 = self.width;
+		let h0 = self.height;
 		if w0 == width && h0 == height {
 			return Ok(());
 		}
 		debug_assert!(w0 < width);
 		debug_assert!(h0 < height);
 		let p0 = image::Luma::<u8>::CHANNEL_COUNT as usize;
-		let mut data = std::mem::take(&mut self.inner).into_raw();
 		let new_len = (width * height) as usize * p0;
-		data.resize(new_len, 0u8);
-		// Align data with new width, ignoring first line as its in correct place
-		let mut buf = vec![0u8; w0 as usize];
-		let row_len = w0 as usize * p0;
-		for h in (1..h0).rev() {
-			let s_start = (h * w0) as usize * p0;
-			let s_end = s_start + row_len;
-			let t_start = (h * width) as usize * p0;
-			let t_end = t_start + row_len;
+		self.width = width;
+		self.height = height;
+		self.pixels.resize(new_len, 0u8);
+		if w0 > 0 && h0 > 0 {
+			// Align data with new width, ignoring first line as its in correct place
+			let mut buf = vec![0u8; w0 as usize];
+			let row_len = w0 as usize * p0;
+			for h in (1..h0).rev() {
+				let s_start = (h * w0) as usize * p0;
+				let s_end = s_start + row_len;
+				let t_start = (h * width) as usize * p0;
+				let t_end = t_start + row_len;
 
-			// Copy old row data to buf
-			buf.copy_from_slice(&data[s_start..s_end]);
-			// Copy row data to new position
-			data[t_start..t_end].copy_from_slice(&buf);
-			// Clear non-overwritten pixels
-			data[s_start..t_start.min(s_end)].fill(0u8);
+				// Copy old row data to buf
+				buf.copy_from_slice(&self.pixels[s_start..s_end]);
+				// Copy row data to new position
+				self.pixels[t_start..t_end].copy_from_slice(&buf);
+				// Clear non-overwritten pixels
+				self.pixels[s_start..t_start.min(s_end)].fill(0u8);
+			}
 		}
-
-		self.inner = GrayImage::from_raw(width, height, data)
-			.ok_or(AtlasGrowError::ResizeAtlasTextureFailed)?;
 
 		Ok(())
 	}
+}
 
-	pub fn crop(&mut self, rect: &etagere::Rectangle) -> image::SubImage<&mut GrayImage> {
+type GrayImageSlice<'a> = image::ImageBuffer<image::Luma<u8>, &'a mut [u8]>;
+
+impl AtlasImage<image::Luma<u8>> {
+	pub fn with_crop<T, F: FnOnce(image::SubImage<&mut GrayImageSlice>) -> T>(
+		&mut self,
+		rect: &etagere::Rectangle,
+		inner: F,
+	) -> Result<T, AtlasCropError> {
+		use image::GenericImage as _;
+
 		let x = rect.min.x as u32;
 		let y = rect.min.y as u32;
 		let width = rect.width() as u32;
 		let height = rect.height() as u32;
-		image::imageops::crop(&mut self.inner, x, y, width, height)
+		let mut image =
+			GrayImageSlice::from_raw(self.width, self.height, self.pixels.as_mut_slice())
+				.ok_or(AtlasCropError::ImageFromSlice)?;
+
+		Ok(inner(image.sub_image(x, y, width, height)))
 	}
 }
 

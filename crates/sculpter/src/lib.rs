@@ -336,6 +336,8 @@ pub enum SculpterPrinterError {
 	GrowAtlasFailed,
 	#[error("atlas grow error: {0}")]
 	AtlasGrow(#[from] atlas::AtlasGrowError),
+	#[error("atlas crop error: {0}")]
+	AtlasCrop(#[from] atlas::AtlasCropError),
 }
 
 impl Sculpter<'_> {

@@ -252,12 +252,13 @@ impl<'a> SculpterPrinter<'a> {
 				continue;
 			};
 
-			let mut view = image.crop(&entry.alloc.rectangle);
-			entry.outline.draw(|x, y, c| {
-				let c = U0F8::saturating_from_num(c);
-				let c = image::Luma([c.to_bits()]);
-				view.put_pixel(x, y, c);
-			});
+			image.with_crop(&entry.alloc.rectangle, |mut view| {
+				entry.outline.draw(|x, y, c| {
+					let c = U0F8::saturating_from_num(c);
+					let c = image::Luma([c.to_bits()]);
+					view.put_pixel(x, y, c);
+				});
+			})?;
 		}
 		image.bump_version();
 		Ok(())
