@@ -5,19 +5,19 @@ use std::ops::Range;
 
 use fixed::types::I26F6;
 
+pub use crate::atlas::AtlasImage;
 pub use crate::fonts::SculpterFontErrors;
 pub use crate::fonts::SculpterFontStack;
 pub use crate::fonts::SculpterFontStackError;
 pub use crate::fonts::SculpterFonts;
 pub use crate::fonts::SculpterFontsBuilder;
 use crate::lines::StyledLines;
-pub use crate::printer::AtlasImage;
-pub use crate::printer::AtlasVersion;
 use crate::printer::SculpterPrinter;
 use crate::shaper::GlyphPlan;
 use crate::shaper::SculptureShaper;
 pub use crate::shaper::ShapeFaceRef;
 
+mod atlas;
 mod fonts;
 mod lines;
 mod printer;
@@ -332,14 +332,10 @@ pub struct TextBlock {
 
 #[derive(Debug, thiserror::Error)]
 pub enum SculpterPrinterError {
-	#[error("Face not found")]
-	FaceNotFound,
-	#[error("Font size outside range: {0}")]
-	FontSizeOutsideRange(f32),
 	#[error("Failed to grow atlas")]
 	GrowAtlasFailed,
-	#[error("Failed to resize atlas texture")]
-	ResizeAtlasTextureFailed,
+	#[error("atlas grow error: {0}")]
+	AtlasGrow(#[from] atlas::AtlasGrowError),
 }
 
 impl Sculpter<'_> {
