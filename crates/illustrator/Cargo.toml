@@ -13,6 +13,7 @@ image.workspace = true
 imagesize.workspace = true
 log.workspace = true
 markup5ever.workspace = true
+nom.workspace = true
 pixelator.workspace = true
 pollster.workspace = true
 resvg.workspace = true
