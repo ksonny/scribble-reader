@@ -13,18 +13,15 @@ use fixed::types::I26F6;
 use fixed::types::U0F8;
 use image::GenericImage as _;
 
-use crate::DisplayGlyph;
-use crate::PX_PER_PT;
 use crate::SculpterOptions;
 use crate::SculpterPrinterError;
+use crate::atlas::ATLAS_GROWTH_SIZE;
 use crate::atlas::AtlasImage;
-use crate::atlas::INITIAL_ATLAS_SIZE;
-use crate::lines::StyledGlyphs;
 use crate::shaper::GlyphPlan;
 use crate::shaper::ShapeFaceRef;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct GlyphKey {
+pub(crate) struct GlyphKey {
 	face_ref: ShapeFaceRef,
 	glyph_id: GlyphId,
 	font_size: I26F6,
@@ -32,7 +29,7 @@ struct GlyphKey {
 }
 
 impl GlyphKey {
-	fn from_glyph(
+	pub(crate) fn from_glyph(
 		glyph: &GlyphPlan,
 		font_size: I26F6,
 		sub_pixel: I26F6,
@@ -48,7 +45,12 @@ impl GlyphKey {
 		)
 	}
 
-	fn new(face_ref: ShapeFaceRef, glyph_id: GlyphId, font_size: I26F6, sub_pixel: I26F6) -> Self {
+	pub(crate) fn new(
+		face_ref: ShapeFaceRef,
+		glyph_id: GlyphId,
+		font_size: I26F6,
+		sub_pixel: I26F6,
+	) -> Self {
 		Self {
 			face_ref,
 			glyph_id,
@@ -58,19 +60,19 @@ impl GlyphKey {
 	}
 }
 
-struct GlyphMapEntry {
-	alloc: Allocation,
-	outline: OutlinedGlyph,
+pub(crate) struct GlyphMapEntry {
+	pub(crate) alloc: Allocation,
+	pub(crate) outline: OutlinedGlyph,
 }
 
 #[derive(Debug)]
-struct SculpterPrinterFont<'a> {
+pub(crate) struct SculpterPrinterFont<'a> {
 	font: ab_glyph::FontRef<'a>,
-	hyphen_glyph_id: GlyphId,
+	pub(crate) hyphen_glyph_id: GlyphId,
 }
 
 pub(crate) struct SculpterPrinter<'a> {
-	fonts: Vec<SculpterPrinterFont<'a>>,
+	pub(crate) fonts: Vec<SculpterPrinterFont<'a>>,
 	allocator: BucketedAtlasAllocator,
 	glyph_map: BTreeMap<GlyphKey, Option<GlyphMapEntry>>,
 	write_queue: Vec<GlyphKey>,
@@ -82,7 +84,7 @@ impl<'a> SculpterPrinter<'a> {
 
 	pub(crate) fn new(max_texture_2d: [u32; 2]) -> Self {
 		let max_texture_2d = size2(max_texture_2d[0] as i32, max_texture_2d[1] as i32);
-		let size = size2(INITIAL_ATLAS_SIZE as i32, INITIAL_ATLAS_SIZE as i32).min(max_texture_2d);
+		let size = size2(ATLAS_GROWTH_SIZE as i32, ATLAS_GROWTH_SIZE as i32).min(max_texture_2d);
 		Self {
 			fonts: Vec::new(),
 			allocator: BucketedAtlasAllocator::new(size),
@@ -100,94 +102,11 @@ impl<'a> SculpterPrinter<'a> {
 		});
 	}
 
-	pub(crate) fn print_line(
-		&mut self,
-		x_origin: I26F6,
-		y_origin: I26F6,
-		styled_glyphs: StyledGlyphs<'_>,
-		glyphs: &mut Vec<DisplayGlyph>,
-		options: &SculpterOptions,
-	) -> Result<(), SculpterPrinterError> {
-		let hyphen_style = styled_glyphs.hyphen_style();
-
-		let mut x_pos = x_origin;
-		for (style, glyph) in styled_glyphs {
-			if matches!(glyph.br, crate::shaper::BreakpointType::Newline) {
-				// Ignore newline characters included in print
-				continue;
-			}
-
-			let x_advance = glyph.pos.x_advance * style.font_size * PX_PER_PT;
-			let x_offset = glyph.pos.x_offset * style.font_size * PX_PER_PT;
-			let y_offset = glyph.pos.y_offset * style.font_size * PX_PER_PT;
-
-			let font_size = style.font_size * PX_PER_PT;
-			let sub_pixel = (x_pos + x_offset).frac();
-			let key = GlyphKey::from_glyph(glyph, font_size, sub_pixel, options);
-			let entry = if let Some(entry) = self.glyph_map.get(&key) {
-				entry
-			} else {
-				self.alloc_glyph(key)?
-			};
-
-			if let Some(GlyphMapEntry { alloc, outline }) = entry {
-				let bounds = outline.px_bounds();
-
-				let x = x_pos + x_offset - sub_pixel + I26F6::from_num(bounds.min.x);
-				let y = y_origin + y_offset + I26F6::from_num(bounds.min.y);
-				let w = bounds.width();
-				let h = bounds.height();
-
-				let u = alloc.rectangle.min.x;
-				let v = alloc.rectangle.min.y;
-				let uv_w = bounds.width();
-				let uv_h = bounds.height();
-
-				glyphs.push(DisplayGlyph {
-					pos: [x.to_num(), y.to_num()],
-					dim: [w, h],
-					uv_pos: [u as u32, v as u32],
-					uv_dim: [uv_w as u32, uv_h as u32],
-				});
-			}
-			x_pos += x_advance;
-		}
-		if let Some(style) = hyphen_style {
-			let face_ref = style.face_ref;
-			let glyph_id = self.fonts[face_ref.0 as usize].hyphen_glyph_id;
-			let font_size = style.font_size * PX_PER_PT;
-			let key = GlyphKey::new(face_ref, glyph_id, font_size, I26F6::ZERO);
-			let entry = if let Some(entry) = self.glyph_map.get(&key) {
-				entry
-			} else {
-				self.alloc_glyph(key)?
-			};
-
-			if let Some(GlyphMapEntry { alloc, outline }) = entry {
-				let bounds = outline.px_bounds();
-
-				let x = x_pos + I26F6::from_num(bounds.min.x);
-				let y = y_origin + I26F6::from_num(bounds.min.y);
-				let w = bounds.width();
-				let h = bounds.height();
-
-				let u = alloc.rectangle.min.x;
-				let v = alloc.rectangle.min.y;
-				let uv_w = bounds.width();
-				let uv_h = bounds.height();
-
-				glyphs.push(DisplayGlyph {
-					pos: [x.to_num(), y.to_num()],
-					dim: [w, h],
-					uv_pos: [u as u32, v as u32],
-					uv_dim: [uv_w as u32, uv_h as u32],
-				});
-			}
-		}
-		Ok(())
+	pub(crate) fn get_entry(&self, key: &GlyphKey) -> Option<&Option<GlyphMapEntry>> {
+		self.glyph_map.get(key)
 	}
 
-	fn alloc_glyph(
+	pub(crate) fn alloc_glyph(
 		&mut self,
 		key: GlyphKey,
 	) -> Result<&Option<GlyphMapEntry>, SculpterPrinterError> {
@@ -213,7 +132,7 @@ impl<'a> SculpterPrinter<'a> {
 			let alloc = if let Some(alloc) = self.allocator.allocate(size) {
 				alloc
 			} else {
-				let incr = size2(INITIAL_ATLAS_SIZE as i32, INITIAL_ATLAS_SIZE as i32);
+				let incr = size2(ATLAS_GROWTH_SIZE as i32, ATLAS_GROWTH_SIZE as i32);
 				self.allocator
 					.grow((self.allocator.size() + incr).min(self.max_texture_2d));
 				self.allocator
@@ -252,12 +171,13 @@ impl<'a> SculpterPrinter<'a> {
 				continue;
 			};
 
-			let mut view = image.crop(&entry.alloc.rectangle);
-			entry.outline.draw(|x, y, c| {
-				let c = U0F8::saturating_from_num(c);
-				let c = image::Luma([c.to_bits()]);
-				view.put_pixel(x, y, c);
-			});
+			image.with_crop(&entry.alloc.rectangle, |mut view| {
+				entry.outline.draw(|x, y, c| {
+					let c = U0F8::saturating_from_num(c);
+					let c = image::Luma([c.to_bits()]);
+					view.put_pixel(x, y, c);
+				});
+			})?;
 		}
 		image.bump_version();
 		Ok(())
