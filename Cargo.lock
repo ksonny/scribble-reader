@@ -1992,9 +1992,9 @@ dependencies = [
 
 [[package]]
 name = "lucide-icons"
-version = "1.90.0"
+version = "1.94.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "450a9b414b2056db110ffc8bbd095b080dee329619d84580003a2cab987583a2"
+checksum = "34c6198ef3098e91a81859ff19ec4d2b8c30d0792f0840b83066ce5a60419adf"
 
 [[package]]
 name = "lzma-rust2"
